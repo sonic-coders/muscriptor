@@ -128,9 +128,50 @@ _CONFIG_FIELDS = ("dim", "num_heads", "num_layers", "card")
 
 
 def _config_from_json(path: Path) -> _ModelConfig:
-    """Read a _ModelConfig from a HuggingFace-style config.json."""
-    data = json.loads(path.read_text())
-    return _ModelConfig(**{field: data[field] for field in _CONFIG_FIELDS})
+    """Read a _ModelConfig from a HuggingFace-style config.json.
+
+    The file is decoded defensively: strict UTF-8 first, then common
+    alternatives (BOM-prefixed UTF-8, UTF-16, cp1252/latin-1). A file that
+    cannot be decoded or does not carry the four required fields raises
+    ``ValueError`` with a short, user-facing message — never a raw
+    ``UnicodeDecodeError`` — so callers can fall back to the built-in
+    architecture table instead of failing the whole model load.
+    """
+    raw = path.read_bytes()
+    data = None
+    last_decode_error: UnicodeDecodeError | None = None
+    for encoding in ("utf-8-sig", "utf-8", "utf-16", "cp1252", "latin-1"):
+        try:
+            data = json.loads(raw.decode(encoding))
+            break
+        except UnicodeDecodeError as e:
+            # Try the next encoding; latin-1 always succeeds, so the loop
+            # only exhausts for impossible byte sequences.
+            last_decode_error = e
+        except json.JSONDecodeError:
+            # Decoded cleanly but is not a JSON document (e.g. an HTML error
+            # page saved as config.json) — other encodings won't help.
+            raise ValueError(
+                f"'{path.name}' next to the weights is not valid JSON "
+                f"({path.stat().st_size} bytes); ignoring it."
+            ) from None
+    if data is None:  # pragma: no cover — defensive, latin-1 never fails
+        raise ValueError(
+            f"'{path.name}' next to the weights contains undecodable bytes "
+            f"({last_decode_error}); ignoring it."
+        ) from last_decode_error
+
+    fields: dict[str, int] = {}
+    for field in _CONFIG_FIELDS:
+        value = data.get(field) if isinstance(data, dict) else None
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(
+                f"'{path.name}' next to the weights does not describe a "
+                f"muscriptor model (field '{field}' is missing or not an "
+                f"integer; expected {_CONFIG_FIELDS}); ignoring it."
+            )
+        fields[field] = value
+    return _ModelConfig(**fields)
 
 
 def _resolve_config(source: str | Path, weights_path: Path) -> _ModelConfig:
@@ -148,7 +189,17 @@ def _resolve_config(source: str | Path, weights_path: Path) -> _ModelConfig:
         if fetched is not None:
             config_path = fetched
     if config_path.exists():
-        return _config_from_json(config_path)
+        try:
+            return _config_from_json(config_path)
+        except ValueError as e:
+            # A corrupt, truncated or foreign config.json (bad encoding, HTML
+            # error page, missing fields, …) must not take the whole model
+            # load down: warn and continue with the fallbacks below.
+            warnings.warn(
+                f"{e} Falling back to the built-in architecture table.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
     m = re.search(r"muscriptor-(large|medium|small)", str(source))
     if m:

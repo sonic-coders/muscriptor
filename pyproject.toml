@@ -77,6 +77,10 @@ packages = ["muscriptor"]
 dev = [
     "pre-commit>=4.3.0",
     "pytest>=9.0.3",
+    # typer.testing.CliRunner only captures stdout/stderr separately (which
+    # the CLI tests assert on) from click 8.2 on; typer>=0.10 itself allows
+    # older click, so pin the floor here.
+    "click>=8.2",
 ]
 notebooks = [
     "plotly>=5.20",
