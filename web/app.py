@@ -167,6 +167,5 @@ if __name__ == "__main__":
         print("Model loaded successfully!")
     except Exception as e:
         print(f"Warning: Could not preload model: {e}")
-    print(f"
-🎵 MuScriptor WebUI starting on http://{args.host}:{args.port}")
+    print(f"🎵 MuScriptor WebUI starting on http://{args.host}:{args.port}")
     app.launch(server_name=args.host, server_port=args.port, share=getattr(args, "share", False), show_error=True)
